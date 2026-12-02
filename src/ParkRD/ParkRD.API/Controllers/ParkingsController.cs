@@ -69,7 +69,7 @@ namespace ParkRD.API.Controllers
 
             if (!result.Success)
             {
-                if (result.Message.Contains("not found"))
+                if (result.Message.StartsWith("No se encontró", StringComparison.Ordinal))
                 {
                     return NotFound(result.Message);
                 }
@@ -88,7 +88,9 @@ namespace ParkRD.API.Controllers
 
             if (!result.Success)
             {
-                return NotFound(result.Message);
+                return result.Message.StartsWith("No se encontró", StringComparison.Ordinal)
+                    ? NotFound(result.Message)
+                    : Conflict(result.Message);
             }
 
             return NoContent();

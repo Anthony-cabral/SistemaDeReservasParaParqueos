@@ -24,6 +24,12 @@ namespace ParkRD.Infrastructure.Context
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<Users>().Property(user => user.Role).HasDefaultValue(UserRoles.User);
+            modelBuilder.Entity<Parkings>().Property(parking => parking.HourlyRate).HasPrecision(18, 2);
+            modelBuilder.Entity<Parkings>().Property(parking => parking.DailyRate).HasPrecision(18, 2);
+            modelBuilder.Entity<Reservations>().HasOne<Parkings>()
+                .WithMany()
+                .HasForeignKey(reservation => reservation.ParkingId)
+                .OnDelete(DeleteBehavior.NoAction);
         }
     }
 }

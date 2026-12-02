@@ -80,6 +80,9 @@ button, input, select { font: inherit; }
 /* Forms */
 .form-grid { display: grid; gap: 14px; }
 .form-grid.one { grid-template-columns: 1fr; }
+.parking-actions { display: flex; gap: 6px; }
+.parking-active { display: flex; align-items: center; gap: 8px; }
+.parking-active input { width: auto; }
 .form-grid.five { grid-template-columns: repeat(5, minmax(150px, 1fr)); }
 label { display: grid; gap: 7px; color: #334155; font-size: 12px; font-weight: 800; }
 input, select { min-height: 44px; background: white; color: var(--text); border: 1px solid #cbd5e1; border-radius: 10px; padding: 0 12px; }
