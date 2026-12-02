@@ -315,6 +315,8 @@ FakesAssemblies/
 .ntvs_analysis.dat
 node_modules/
 /src/ParkRD/ParkRD.Frontend/dist/
+/src/ParkRD/ParkRD.Selenium/Reports/
+/src/ParkRD/ParkRD.Selenium/Screenshots/
 
 # Visual Studio 6 build log
 *.plg
