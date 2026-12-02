@@ -77,7 +77,8 @@ namespace ParkRD.Application.Services
                 return validation;
             }
 
-            var emailExists = _userRepository.GetAll().Any(user => user.Email == request.Email);
+            var emailExists = _userRepository.GetAll().Any(user =>
+                string.Equals(user.Email.Trim(), request.Email.Trim(), StringComparison.OrdinalIgnoreCase));
 
             if (emailExists)
             {
@@ -104,7 +105,7 @@ namespace ParkRD.Application.Services
                 FirstName = request.FirstName,
                 LastName = request.LastName,
                 NationalId = request.NationalId,
-                Email = request.Email,
+                Email = request.Email.Trim(),
                 PhoneNumber = request.PhoneNumber,
                 IsActive = true,
                 CreatedAt = DateTime.Now
@@ -149,7 +150,8 @@ namespace ParkRD.Application.Services
                 };
             }
 
-            var emailExists = _userRepository.GetAll().Any(user => user.Id != id && user.Email == request.Email);
+            var emailExists = _userRepository.GetAll().Any(user => user.Id != id &&
+                string.Equals(user.Email.Trim(), request.Email.Trim(), StringComparison.OrdinalIgnoreCase));
 
             if (emailExists)
             {
@@ -174,7 +176,13 @@ namespace ParkRD.Application.Services
             existing.FirstName = request.FirstName;
             existing.LastName = request.LastName;
             existing.NationalId = request.NationalId;
-            existing.Email = request.Email;
+            if (existing.IsActive != request.IsActive ||
+                !string.Equals(existing.Email, request.Email.Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                existing.SecurityStamp = Guid.NewGuid();
+            }
+
+            existing.Email = request.Email.Trim();
             existing.PhoneNumber = request.PhoneNumber;
             existing.IsActive = request.IsActive;
 

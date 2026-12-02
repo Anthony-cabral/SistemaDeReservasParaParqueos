@@ -12,18 +12,30 @@ namespace ParkRD.Application.Services
         private readonly IUserRepository _userRepository;
         private readonly IVehicleRepository _vehicleRepository;
         private readonly IParkingRepository _parkingRepository;
+        private readonly IWalletRepository _walletRepository;
+        private readonly IWalletTransactionRepository _walletTransactionRepository;
 
-        public ReservationService(IReservationRepository reservationRepository, IUserRepository userRepository, IVehicleRepository vehicleRepository, IParkingRepository parkingRepository)
+        public ReservationService(
+            IReservationRepository reservationRepository,
+            IUserRepository userRepository,
+            IVehicleRepository vehicleRepository,
+            IParkingRepository parkingRepository,
+            IWalletRepository walletRepository,
+            IWalletTransactionRepository walletTransactionRepository)
         {
             _reservationRepository = reservationRepository;
             _userRepository = userRepository;
             _vehicleRepository = vehicleRepository;
             _parkingRepository = parkingRepository;
+            _walletRepository = walletRepository;
+            _walletTransactionRepository = walletTransactionRepository;
         }
 
         public ServiceResult<IEnumerable<ReservationDto>> GetAll()
         {
-            var reservations = _reservationRepository.GetAll().Select(reservation => MapReservation(reservation)).ToList();
+            var reservations = _reservationRepository.GetAll()
+                .Select(reservation => MapReservation(reservation))
+                .ToList();
 
             return new ServiceResult<IEnumerable<ReservationDto>>
             {
@@ -36,7 +48,8 @@ namespace ParkRD.Application.Services
         {
             var reservations = _reservationRepository.GetAll()
                 .Where(reservation => reservation.Status == "Reserved")
-                .Select(reservation => MapReservation(reservation)).ToList();
+                .Select(reservation => MapReservation(reservation))
+                .ToList();
 
             return new ServiceResult<IEnumerable<ReservationDto>>
             {
@@ -143,6 +156,15 @@ namespace ParkRD.Application.Services
                 };
             }
 
+            if (!parking.IsActive)
+            {
+                return new ServiceResult<int>
+                {
+                    Success = false,
+                    Message = "El parqueo seleccionado está inactivo."
+                };
+            }
+
             var reservationExists = _reservationRepository.GetAll().Any(reservation =>
                 reservation.ParkingId == request.ParkingId &&
                 reservation.ReservationDate.Date == request.ReservationDate.Date &&
@@ -160,7 +182,34 @@ namespace ParkRD.Application.Services
                 };
             }
 
-            var totalAmount = GetTotalAmount(request.ReservationType, request.StartTime, request.EndTime, parking.HourlyRate, parking.DailyRate);
+            var totalAmount = GetTotalAmount(
+                request.ReservationType,
+                request.StartTime,
+                request.EndTime,
+                parking.HourlyRate,
+                parking.DailyRate
+            );
+
+            var wallet = _walletRepository.GetAll()
+                .FirstOrDefault(wallet => wallet.UserId == request.UserId && wallet.IsActive);
+
+            if (wallet == null)
+            {
+                return new ServiceResult<int>
+                {
+                    Success = false,
+                    Message = "The user does not have an active wallet."
+                };
+            }
+
+            if (wallet.Balance < totalAmount)
+            {
+                return new ServiceResult<int>
+                {
+                    Success = false,
+                    Message = "The user does not have enough balance to complete this reservation."
+                };
+            }
 
             var reservation = new Reservations
             {
@@ -181,6 +230,25 @@ namespace ParkRD.Application.Services
             _reservationRepository.Create(reservation);
             _parkingRepository.Update(parking);
             _reservationRepository.SaveChanges();
+
+            wallet.Balance -= totalAmount;
+            wallet.UpdatedAt = DateTime.Now;
+
+            var walletTransaction = new WalletTransactions
+            {
+                WalletId = wallet.Id,
+                UserId = request.UserId,
+                ReservationId = reservation.Id,
+                TransactionType = "Payment",
+                Amount = totalAmount,
+                Description = $"Payment for reservation #{reservation.Id}",
+                Status = "Completed",
+                CreatedAt = DateTime.Now
+            };
+
+            _walletRepository.Update(wallet);
+            _walletTransactionRepository.Create(walletTransaction);
+            _walletRepository.SaveChanges();
 
             return new ServiceResult<int>
             {
@@ -278,7 +346,13 @@ namespace ParkRD.Application.Services
                 };
             }
 
-            var totalAmount = GetTotalAmount(request.ReservationType, request.StartTime, request.EndTime, parking.HourlyRate, parking.DailyRate);
+            var totalAmount = GetTotalAmount(
+                request.ReservationType,
+                request.StartTime,
+                request.EndTime,
+                parking.HourlyRate,
+                parking.DailyRate
+            );
 
             existing.UserId = request.UserId;
             existing.VehicleId = request.VehicleId;
@@ -325,6 +399,47 @@ namespace ParkRD.Application.Services
                     Success = false,
                     Message = "This reservation is already cancelled."
                 };
+            }
+
+            var paymentTransaction = _walletTransactionRepository.GetAll()
+                .FirstOrDefault(transaction =>
+                    transaction.UserId == existing.UserId &&
+                    transaction.ReservationId == existing.Id &&
+                    transaction.TransactionType == "Payment" &&
+                    transaction.Status == "Completed");
+
+            var refundTransactionExists = _walletTransactionRepository.GetAll()
+                .Any(transaction =>
+                    transaction.UserId == existing.UserId &&
+                    transaction.ReservationId == existing.Id &&
+                    transaction.TransactionType == "Refund" &&
+                    transaction.Status == "Completed");
+
+            if (paymentTransaction != null && !refundTransactionExists)
+            {
+                var wallet = _walletRepository.GetAll()
+                    .FirstOrDefault(wallet => wallet.UserId == existing.UserId && wallet.IsActive);
+
+                if (wallet != null)
+                {
+                    wallet.Balance += paymentTransaction.Amount;
+                    wallet.UpdatedAt = DateTime.Now;
+
+                    var walletTransaction = new WalletTransactions
+                    {
+                        WalletId = wallet.Id,
+                        UserId = existing.UserId,
+                        ReservationId = existing.Id,
+                        TransactionType = "Refund",
+                        Amount = paymentTransaction.Amount,
+                        Description = $"Refund for cancelled reservation #{existing.Id}",
+                        Status = "Completed",
+                        CreatedAt = DateTime.Now
+                    };
+
+                    _walletRepository.Update(wallet);
+                    _walletTransactionRepository.Create(walletTransaction);
+                }
             }
 
             existing.Status = "Cancelled";
