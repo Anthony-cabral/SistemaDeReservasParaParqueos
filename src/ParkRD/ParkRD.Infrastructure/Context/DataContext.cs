@@ -20,5 +20,10 @@ namespace ParkRD.Infrastructure.Context
         public DbSet<Wallets> Wallets { get; set; }
 
         public DbSet<WalletTransactions> WalletTransactions { get; set; }
+
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<Users>().Property(user => user.Role).HasDefaultValue(UserRoles.User);
+        }
     }
 }

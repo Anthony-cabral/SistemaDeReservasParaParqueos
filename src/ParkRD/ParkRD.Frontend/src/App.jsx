@@ -90,12 +90,30 @@ function reportEndpoint(type) {
 }
 
 async function api(path, options = {}) {
+  const headers = { "Content-Type": "application/json", ...options.headers };
+  if (options.method && options.method !== "GET") {
+    const { token } = await api("/auth/csrf");
+    headers["X-CSRF-TOKEN"] = token;
+  }
+
   const res = await fetch(`${apiUrl}${path}`, {
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-    ...options
+    ...options,
+    headers
   });
 
   if (!res.ok) {
+    if (res.status === 401 && path !== "/auth/login" && path !== "/auth/session") {
+      window.dispatchEvent(new Event("parkrd-session-expired"));
+      throw new Error("Tu sesión ha terminado. Inicia sesión de nuevo.");
+    }
+    if (res.status === 429) throw new Error("Demasiados intentos. Espera un minuto y vuelve a intentarlo.");
+
+    if ((res.headers.get("content-type") || "").includes("json")) {
+      const problem = await res.json();
+      if (typeof problem === "string") throw new Error(problem);
+      throw new Error(Object.values(problem.errors || {}).flat()[0] || "La solicitud no pudo completarse.");
+    }
+
     const text = await res.text();
     throw new Error(text || "Error al conectar con la API");
   }
@@ -109,30 +127,55 @@ function Toast({ message }) {
   return message ? <div className="toast">{message}</div> : null;
 }
 
-function Home({ onEnter }) {
+function Home({ onLogin, checking }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [message, setMessage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const loginEmail = email.trim();
+    setMessage("");
+
+    if (!loginEmail) return setMessage("El correo electrónico es obligatorio.");
+    if (loginEmail.length > 254) return setMessage("El correo electrónico admite hasta 254 caracteres.");
+    if (event.currentTarget.elements.email.validity.typeMismatch) return setMessage("Ingresa un correo electrónico válido.");
+    if (!password.trim()) return setMessage("La contraseña es obligatoria.");
+    if (password.length > 128) return setMessage("La contraseña admite hasta 128 caracteres.");
+
+    setSubmitting(true);
+    try {
+      await onLogin({ email: loginEmail, password });
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setPassword("");
+      setSubmitting(false);
+    }
+  };
+
   return (
     <main className="home">
       <section className="login-card">
         <div className="login-top">
           <img src="/assets/parkrd-logo.png" alt="ParkRD" />
           <h1>Acceso al sistema</h1>
-          <p>Selecciona cómo deseas entrar al sistema ParkRD.</p>
+          <p>Inicia sesión con tu cuenta de ParkRD.</p>
         </div>
 
-        <div className="role-grid">
-          <article>
-            <span>Vista Usuario</span>
-            <h2>Usuario</h2>
-            <p>Reserva espacios y consulta tus vehículos.</p>
-            <button className="btn btn-red" onClick={() => onEnter("user")}>Entrar como usuario</button>
-          </article>
-          <article>
-            <span>Vista Admin</span>
-            <h2>Administrador</h2>
-            <p>Gestiona usuarios, parqueos, vehículos y reservas.</p>
-            <button className="btn btn-blue" onClick={() => onEnter("admin")}>Entrar como admin</button>
-          </article>
-        </div>
+        <form className="form-grid one login-form" onSubmit={submit} noValidate>
+          <label>Correo electrónico
+            <input name="email" type="email" autoComplete="username" required value={email} onChange={e => setEmail(e.target.value)} />
+          </label>
+          <label>Contraseña
+            <input name="password" type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
+          </label>
+          {message && <p className="login-error" role="alert">{message}</p>}
+          <button className="btn btn-blue" type="submit" disabled={checking || submitting}>
+            {checking ? "Comprobando sesión…" : submitting ? "Iniciando sesión…" : "Iniciar sesión"}
+          </button>
+        </form>
       </section>
     </main>
   );
@@ -234,7 +277,7 @@ function Sidebar({ mode, view, onView, onHome }) {
 
       <button className="back-btn icon-link" onClick={onHome}>
         <Icon name="swap" />
-        <span>Cambiar vista</span>
+        <span>Cerrar sesión</span>
       </button>
 
       <div className="divider" />
@@ -476,8 +519,33 @@ function ReservationModal({ open, parking, vehicles, currentUserId, onClose, onC
 }
 
 export default function App() {
-  const [mode, setMode] = useState("");
-  const [view, setView] = useState("home");
+  const [session, setSession] = useState(null);
+  const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    const expire = () => setSession(null);
+    window.addEventListener("parkrd-session-expired", expire);
+    api("/auth/session").then(setSession).catch(expire).finally(() => setChecking(false));
+    return () => window.removeEventListener("parkrd-session-expired", expire);
+  }, []);
+
+  const login = async (credentials) => {
+    setSession(await api("/auth/login", { method: "POST", body: JSON.stringify(credentials) }));
+  };
+
+  const logout = async () => {
+    await api("/auth/logout", { method: "POST" });
+    setSession(null);
+  };
+
+  return session
+    ? <Dashboard key={session.id} session={session} onLogout={logout} />
+    : <Home checking={checking} onLogin={login} />;
+}
+
+function Dashboard({ session, onLogout }) {
+  const mode = session.role === "Admin" ? "admin" : "user";
+  const [view, setView] = useState(mode);
   const [toast, setToast] = useState("");
   const [confirmData, setConfirmData] = useState(null);
 
@@ -485,9 +553,10 @@ export default function App() {
   const [parkings, setParkings] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [reservations, setReservations] = useState([]);
+  const [reservedSlots, setReservedSlots] = useState([]);
   const [wallets, setWallets] = useState([]);
 
-  const [currentUserId, setCurrentUserId] = useState("");
+  const currentUserId = mode === "user" ? session.id : "";
   const [filterDate, setFilterDate] = useState(today());
   const [filterStart, setFilterStart] = useState("08:00");
   const [filterDuration, setFilterDuration] = useState("2");
@@ -526,13 +595,14 @@ export default function App() {
 
   const loadAll = async () => {
     try {
-      const [u, p, v, r, w, wt] = await Promise.all([
-        api("/users").catch(() => []),
-        api("/parkings").catch(() => []),
-        api("/vehicles").catch(() => []),
-        api("/reservations").catch(() => []),
-        api("/wallets").catch(() => []),
-        api("/wallets/transactions").catch(() => [])
+      const [u, p, v, r, w, wt, slots] = await Promise.all([
+        mode === "admin" ? api("/users") : [],
+        api("/parkings"),
+        api("/vehicles"),
+        api("/reservations"),
+        mode === "admin" ? api("/wallets") : api(`/wallets/user/${currentUserId}`).then(wallet => [wallet]),
+        mode === "admin" ? api("/wallets/transactions") : api(`/wallets/user/${currentUserId}/transactions`),
+        mode === "user" ? api("/reservations/availability") : []
       ]);
 
       setUsers(Array.isArray(u) ? u : []);
@@ -542,44 +612,13 @@ export default function App() {
       setWallets(Array.isArray(w) ? w : []);
       setWalletTransactions(Array.isArray(wt) ? wt : []);
 
-      if (!currentUserId && Array.isArray(u) && u.length) setCurrentUserId(String(u[0].id));
+      setReservedSlots(Array.isArray(slots) ? slots : []);
     } catch (error) {
       showToast(error.message);
     }
   };
 
   useEffect(() => { loadAll(); }, []);
-
-  useEffect(() => {
-    if (!currentUserId) return;
-
-    const loadCurrentWallet = async () => {
-      try {
-        const [wallet, transactions] = await Promise.all([
-          api(`/wallets/user/${currentUserId}`).catch(() => null),
-          api(`/wallets/user/${currentUserId}/transactions`).catch(() => [])
-        ]);
-
-        if (wallet) {
-          setWallets(previous => {
-            const others = previous.filter(item => Number(item.userId) !== Number(currentUserId));
-            return [...others, wallet];
-          });
-        }
-
-        if (Array.isArray(transactions)) {
-          setWalletTransactions(previous => {
-            const others = previous.filter(item => Number(item.userId) !== Number(currentUserId));
-            return [...transactions, ...others].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
-          });
-        }
-      } catch {
-        // La vista sigue funcionando aunque no exista una billetera para el usuario seleccionado.
-      }
-    };
-
-    loadCurrentWallet();
-  }, [currentUserId]);
 
   useEffect(() => {
     if (mode !== "admin" || view !== "admin-reports") return;
@@ -600,23 +639,12 @@ export default function App() {
     loadReport();
   }, [mode, view, reportType]);
 
-  const goHome = () => {
-    setMode("");
-    setView("home");
-  };
-
-  const enterMode = (nextMode) => {
-    setMode(nextMode);
-    setView(nextMode === "admin" ? "admin" : "user");
-    loadAll();
-  };
-
   const hasConflict = (parkingId, date, start, end) => {
     const d = dateOnly(date);
     const s = minutes(start);
     const e = minutes(end);
 
-    return reservations.some(r => {
+    return reservedSlots.some(r => {
       if (Number(r.parkingId) !== Number(parkingId)) return false;
       if (isCancelled(r.status)) return false;
       if (dateOnly(r.reservationDate || r.date) !== d) return false;
@@ -629,10 +657,11 @@ export default function App() {
     const end = `${endTime(filterStart, filterDuration)}:00`;
 
     return parkings
+      .filter(parking => parking.isActive)
       .map(parking => ({
         parking,
         reserved: hasConflict(parking.id, filterDate, start, end),
-        countDay: reservations.filter(r =>
+        countDay: reservedSlots.filter(r =>
           Number(r.parkingId) === Number(parking.id) &&
           dateOnly(r.reservationDate || r.date) === dateOnly(filterDate) &&
           !isCancelled(r.status)
@@ -643,7 +672,7 @@ export default function App() {
         if (filterMode === "reserved") return item.reserved;
         return true;
       });
-  }, [parkings, reservations, filterDate, filterStart, filterDuration, filterMode]);
+  }, [parkings, reservedSlots, filterDate, filterStart, filterDuration, filterMode]);
 
   const userVehicles = vehicles.filter(v => Number(v.userId) === Number(currentUserId));
   const userReservations = reservations.filter(r => Number(r.userId) === Number(currentUserId));
@@ -864,11 +893,9 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
-  if (!mode) return <><Home onEnter={enterMode} /><Toast message={toast} /></>;
-
   return (
     <>
-      <Sidebar mode={mode} view={view} onView={setView} onHome={goHome} />
+      <Sidebar mode={mode} view={view} onView={setView} onHome={() => onLogout().catch(error => showToast(error.message))} />
       <Topbar mode={mode} view={view} />
 
       <main className="app-shell">
@@ -883,10 +910,7 @@ export default function App() {
             <section className="panel filter-panel">
               <div className="form-grid five">
                 <label>Usuario
-                  <select value={currentUserId} onChange={e => setCurrentUserId(e.target.value)}>
-                    <option value="">Selecciona un usuario</option>
-                    {users.map(u => <option key={u.id} value={u.id}>{u.firstName} {u.lastName}</option>)}
-                  </select>
+                  <input value={session.name} readOnly />
                 </label>
                 <label>Fecha<input type="date" value={filterDate} onChange={e => setFilterDate(e.target.value)} /></label>
                 <label>Hora inicio

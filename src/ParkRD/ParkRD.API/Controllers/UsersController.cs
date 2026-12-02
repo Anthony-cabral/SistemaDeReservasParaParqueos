@@ -1,10 +1,13 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ParkRD.Domain.Entities;
 using ParkRD.Application.Contract;
 using ParkRD.Application.Dtos;
 
 namespace ParkRD.API.Controllers
 {
     [ApiController]
+    [Authorize(Roles = UserRoles.Admin)]
     [Route("api/users")]
     public class UsersController : ControllerBase
     {

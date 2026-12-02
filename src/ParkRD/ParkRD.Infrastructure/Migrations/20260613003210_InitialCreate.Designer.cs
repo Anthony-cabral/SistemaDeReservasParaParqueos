@@ -9,7 +9,7 @@ using ParkRD.Infrastructure.Context;
 
 #nullable disable
 
-namespace ParkRD.API.Migrations
+namespace ParkRD.Infrastructure.Migrations
 {
     [DbContext(typeof(DataContext))]
     [Migration("20260613003210_InitialCreate")]

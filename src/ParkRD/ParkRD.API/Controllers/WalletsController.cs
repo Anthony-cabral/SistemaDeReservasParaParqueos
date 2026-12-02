@@ -1,4 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ParkRD.API.Authentication;
+using ParkRD.Domain.Entities;
 using ParkRD.Application.Contract;
 using ParkRD.Application.Dtos;
 
@@ -18,6 +21,11 @@ namespace ParkRD.API.Controllers
         [HttpGet]
         public ActionResult<IEnumerable<WalletDto>> GetAll()
         {
+            if (!User.IsInRole(UserRoles.Admin))
+            {
+                return Forbid();
+            }
+
             var result = _walletService.GetAll();
 
             return Ok(result.Data);
@@ -27,6 +35,11 @@ namespace ParkRD.API.Controllers
         [Route("user/{userId}")]
         public ActionResult<WalletDto> GetByUser(int userId)
         {
+            if (!User.CanAccessUser(userId))
+            {
+                return Forbid();
+            }
+
             var result = _walletService.GetByUser(userId);
 
             if (!result.Success)
@@ -38,6 +51,7 @@ namespace ParkRD.API.Controllers
         }
 
         [HttpGet]
+        [Authorize(Roles = UserRoles.Admin)]
         [Route("transactions")]
         public ActionResult<IEnumerable<WalletTransactionDto>> GetTransactions()
         {
@@ -50,6 +64,11 @@ namespace ParkRD.API.Controllers
         [Route("user/{userId}/transactions")]
         public ActionResult<IEnumerable<WalletTransactionDto>> GetTransactionsByUser(int userId)
         {
+            if (!User.CanAccessUser(userId))
+            {
+                return Forbid();
+            }
+
             var result = _walletService.GetTransactionsByUser(userId);
 
             if (!result.Success)
@@ -60,6 +79,7 @@ namespace ParkRD.API.Controllers
             return Ok(result.Data);
         }
 
+        [Authorize(Roles = UserRoles.Admin)]
         [HttpPost]
         [Route("add-amount")]
         public IActionResult AddAmount(AddWalletAmountDto request)
