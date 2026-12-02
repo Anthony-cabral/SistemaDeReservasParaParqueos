@@ -97,6 +97,7 @@ namespace ParkRD.Selenium.Tests
                 Assert.That(page.WaitForLoadError(), Is.EqualTo("No se pudo cargar el listado de parqueos."));
                 Assert.That(page.RowCount(), Is.Zero);
                 page.SearchFor("RECOVERY");
+                CaptureCheckpoint("ErrorDeCarga");
             }
             finally
             {
@@ -238,6 +239,7 @@ namespace ParkRD.Selenium.Tests
             Assert.That(page.WaitForEmpty(), Is.EqualTo(EmptyList));
             Assert.That(page.RowCount(), Is.Zero);
 
+            CaptureCheckpoint("ListadoVacio");
             page.Save(replacement, "28", "160");
             Assert.That(page.ReadRates(replacement), Is.EqualTo(new[] { "RD$28", "RD$160" }));
             Assert.That(page.RowCount(), Is.EqualTo(1));
