@@ -9,5 +9,10 @@ namespace ParkRD.Infrastructure.Repositories
         public ReservationRepository(DataContext context) : base(context)
         {
         }
+
+        public bool HasByParking(int parkingId)
+        {
+            return _context.Reservations.Any(reservation => reservation.ParkingId == parkingId);
+        }
     }
 }

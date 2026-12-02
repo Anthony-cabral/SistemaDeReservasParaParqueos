@@ -5,7 +5,8 @@ const apiUrl = "/api";
 
 const emptyUser = { firstName: "", lastName: "", nationalId: "", email: "", phoneNumber: "" };
 const emptyVehicle = { plate: "", brand: "", model: "", color: "" };
-const emptyParking = { code: "", hourlyRate: "", dailyRate: "" };
+const emptyParking = { id: null, code: "", hourlyRate: "", dailyRate: "", isActive: true };
+const parkingRateFormat = new Intl.NumberFormat("es-DO", { maximumFractionDigits: 2 });
 
 function today() {
   return new Date().toISOString().split("T")[0];
@@ -297,7 +298,7 @@ function Sidebar({ mode, view, onView, onHome }) {
         )}
 
         {mode === "admin" && adminItems.map(([id, text, icon]) => (
-          <button key={id} className={view === id ? "active icon-link" : "icon-link"} onClick={() => onView(id)}>
+          <button key={id} data-testid={id === "admin-parkings" ? "parking-navigation" : undefined} className={view === id ? "active icon-link" : "icon-link"} onClick={() => onView(id)}>
             <Icon name={icon} />
             <span>{text}</span>
           </button>
@@ -392,10 +393,10 @@ function ConfirmDialog({ data, onCancel, onConfirm }) {
 
   return (
     <div className="confirm-backdrop">
-      <section className="confirm-card">
+      <section className="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmation-title">
         <div className="confirm-icon">!</div>
         <div className="confirm-content">
-          <h2>{data.title || "Confirmar acción"}</h2>
+          <h2 id="confirmation-title">{data.title || "Confirmar acción"}</h2>
           <p>{data.message || "¿Deseas continuar?"}</p>
         </div>
         <div className="confirm-actions">
@@ -551,6 +552,8 @@ function Dashboard({ session, onLogout }) {
 
   const [users, setUsers] = useState([]);
   const [parkings, setParkings] = useState([]);
+  const [parkingLoading, setParkingLoading] = useState(true);
+  const [parkingLoadError, setParkingLoadError] = useState(false);
   const [vehicles, setVehicles] = useState([]);
   const [reservations, setReservations] = useState([]);
   const [reservedSlots, setReservedSlots] = useState([]);
@@ -565,6 +568,9 @@ function Dashboard({ session, onLogout }) {
   const [vehicleForm, setVehicleForm] = useState(emptyVehicle);
   const [userForm, setUserForm] = useState(emptyUser);
   const [parkingForm, setParkingForm] = useState(emptyParking);
+  const [parkingSearch, setParkingSearch] = useState("");
+  const [parkingMessage, setParkingMessage] = useState(null);
+  const [parkingSaving, setParkingSaving] = useState(false);
   const [adminVehicleForm, setAdminVehicleForm] = useState({ userId: "", plate: "", brand: "", model: "", color: "" });
   const [walletForm, setWalletForm] = useState({ userId: "", amount: "", description: "Recarga de billetera" });
   const [walletTransactions, setWalletTransactions] = useState([]);
@@ -593,20 +599,34 @@ function Dashboard({ session, onLogout }) {
     setConfirmData(null);
   };
 
+  const loadParkings = async () => {
+    setParkingLoading(true);
+    setParkingLoadError(false);
+    try {
+      const data = await api("/parkings");
+      if (!Array.isArray(data)) throw new Error("No se pudo cargar el listado de parqueos.");
+      setParkings(data);
+    } catch {
+      setParkings([]);
+      setParkingLoadError(true);
+    } finally {
+      setParkingLoading(false);
+    }
+  };
+
   const loadAll = async () => {
     try {
-      const [u, p, v, r, w, wt, slots] = await Promise.all([
+      const [u, v, r, w, wt, slots] = await Promise.all([
         mode === "admin" ? api("/users") : [],
-        api("/parkings"),
         api("/vehicles"),
         api("/reservations"),
         mode === "admin" ? api("/wallets") : api(`/wallets/user/${currentUserId}`).then(wallet => [wallet]),
         mode === "admin" ? api("/wallets/transactions") : api(`/wallets/user/${currentUserId}/transactions`),
-        mode === "user" ? api("/reservations/availability") : []
+        mode === "user" ? api("/reservations/availability") : [],
+        loadParkings()
       ]);
 
       setUsers(Array.isArray(u) ? u : []);
-      setParkings(Array.isArray(p) ? p : []);
       setVehicles(Array.isArray(v) ? v : []);
       setReservations(Array.isArray(r) ? r : []);
       setWallets(Array.isArray(w) ? w : []);
@@ -825,21 +845,53 @@ function Dashboard({ session, onLogout }) {
     } catch (error) { showToast(error.message); }
   };
 
-  const createParking = async () => {
+  const saveParking = async (event) => {
+    event.preventDefault();
+    const { id, code, hourlyRate, dailyRate, isActive } = parkingForm;
+    setParkingMessage(null);
+    if (!code.trim()) return setParkingMessage({ error: "El código de parqueo es obligatorio." });
+    if (!hourlyRate || !dailyRate) return setParkingMessage({ error: "Completa las tarifas por hora y por día." });
+
+    setParkingSaving(true);
     try {
-      await api("/parkings", {
-        method: "POST",
-        body: JSON.stringify({
-          code: parkingForm.code,
-          hourlyRate: Number(parkingForm.hourlyRate),
-          dailyRate: Number(parkingForm.dailyRate)
-        })
+      await api(id ? `/parkings/${id}` : "/parkings", {
+        method: id ? "PUT" : "POST",
+        body: JSON.stringify({ id, code, hourlyRate, dailyRate, isActive })
       });
       setParkingForm(emptyParking);
-      await loadAll();
-      showToast("Parqueo creado.");
-    } catch (error) { showToast(error.message); }
+      await loadParkings();
+      setParkingMessage({ success: id ? "Parqueo actualizado." : "Parqueo creado." });
+    } catch (error) {
+      setParkingMessage({ error: error.message });
+    } finally {
+      setParkingSaving(false);
+    }
   };
+
+  const editParking = (parking) => {
+    setParkingForm({ ...parking, hourlyRate: parking.hourlyRateText, dailyRate: parking.dailyRateText });
+    setParkingMessage(null);
+  };
+
+  const removeParking = async (parking) => {
+    const confirmed = await askConfirm({
+      title: "Eliminar parqueo",
+      message: `¿Deseas eliminar el parqueo ${parking.code}?`
+    });
+    if (!confirmed) return;
+
+    setParkingMessage(null);
+    try {
+      await api(`/parkings/${parking.id}`, { method: "DELETE" });
+      if (parkingForm.id === parking.id) setParkingForm(emptyParking);
+      await loadParkings();
+      setParkingMessage({ success: "Parqueo eliminado." });
+    } catch (error) {
+      setParkingMessage({ error: error.message });
+    }
+  };
+
+  const listedParkings = parkings.filter(parking => parking.code.toLowerCase().includes(parkingSearch.trim().toLowerCase()));
 
   const createAdminVehicle = async () => {
     if (!adminVehicleForm.userId) return showToast("Selecciona un usuario.");
@@ -1090,25 +1142,45 @@ function Dashboard({ session, onLogout }) {
             <Header title="Parqueos" subtitle="Crear, editar y eliminar espacios." />
             <section className="grid-two">
               <section className="panel">
-                <h2>Nuevo parqueo</h2>
-                <div className="form-grid one">
-                  <label>Código<input value={parkingForm.code} onChange={e => setParkingForm({ ...parkingForm, code: e.target.value })} /></label>
-                  <label>Tarifa por hora<input type="number" value={parkingForm.hourlyRate} onChange={e => setParkingForm({ ...parkingForm, hourlyRate: e.target.value })} /></label>
-                  <label>Tarifa por día<input type="number" value={parkingForm.dailyRate} onChange={e => setParkingForm({ ...parkingForm, dailyRate: e.target.value })} /></label>
-                </div>
-                <button className="btn btn-red full" onClick={createParking}>Guardar parqueo</button>
+                <h2>{parkingForm.id ? "Editar parqueo" : "Nuevo parqueo"}</h2>
+                <form className="form-grid one" data-testid="parking-form" onSubmit={saveParking} noValidate>
+                  <label>Código<input name="code" required value={parkingForm.code} onChange={e => setParkingForm({ ...parkingForm, code: e.target.value })} /></label>
+                  <label>Tarifa por hora<input name="hourlyRate" type="number" min="0.01" step="0.01" required value={parkingForm.hourlyRate} onChange={e => setParkingForm({ ...parkingForm, hourlyRate: e.target.value })} /></label>
+                  <label>Tarifa por día<input name="dailyRate" type="number" min="0.01" step="0.01" required value={parkingForm.dailyRate} onChange={e => setParkingForm({ ...parkingForm, dailyRate: e.target.value })} /></label>
+                  {parkingForm.id && <label className="parking-active"><input name="isActive" type="checkbox" checked={parkingForm.isActive} onChange={e => setParkingForm({ ...parkingForm, isActive: e.target.checked })} /> Parqueo activo</label>}
+                  {parkingMessage?.error && <p className="login-error" role="alert">{parkingMessage.error}</p>}
+                  {parkingMessage?.success && <p role="status">{parkingMessage.success}</p>}
+                  <button className="btn btn-red" type="submit" disabled={parkingSaving}>{parkingForm.id ? "Guardar cambios" : "Guardar parqueo"}</button>
+                  {parkingForm.id && <button className="btn btn-blue" type="button" onClick={() => { setParkingForm(emptyParking); setParkingMessage(null); }}>Cancelar edición</button>}
+                </form>
               </section>
 
-              <section className="panel">
+              <section className="panel" data-testid="parking-list" aria-busy={parkingLoading}>
                 <h2>Parqueos registrados</h2>
-                <DataTable columns={["ID", "Código", "Hora", "Día", "Estado", "Activo", "Acción"]}>
-                  {parkings.map(p => (
-                    <tr key={p.id}>
-                      <td>{p.id}</td><td>{p.code}</td><td>{money(p.hourlyRate)}</td><td>{money(p.dailyRate)}</td><td>Según horario</td><td>{p.isActive === false ? "No" : "Sí"}</td>
-                      <td><button className="danger" onClick={() => deleteItem(`/parkings/${p.id}`, "este parqueo")}>Eliminar</button></td>
-                    </tr>
-                  ))}
-                </DataTable>
+                <label>Buscar por código<input data-testid="parking-search" type="search" value={parkingSearch} onChange={e => setParkingSearch(e.target.value)} /></label>
+                {parkingLoading && <p role="status">Cargando parqueos…</p>}
+                {parkingLoadError && (
+                  <>
+                    <p role="alert">No se pudo cargar el listado de parqueos.</p>
+                    <button className="btn btn-blue" type="button" onClick={loadParkings}>Reintentar</button>
+                  </>
+                )}
+                {!parkingLoading && !parkingLoadError && (
+                  <DataTable columns={["ID", "Código", "Hora", "Día", "Estado", "Activo", "Acción"]}>
+                    {listedParkings.map(p => (
+                      <tr key={p.id} data-testid="parking-row">
+                        <td>{p.id}</td><td>{p.code}</td><td>RD${parkingRateFormat.format(p.hourlyRateText)}</td><td>RD${parkingRateFormat.format(p.dailyRateText)}</td><td>{p.status === "Reserved" ? "Reservado" : p.status === "Available" ? "Disponible" : "Según horario"}</td><td>{p.isActive ? "Sí" : "No"}</td>
+                        <td>
+                          <div className="parking-actions">
+                            <button className="warning" onClick={() => editParking(p)}>Editar</button>
+                            <button className="danger" onClick={() => removeParking(p)}>Eliminar</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {!listedParkings.length && <tr><td colSpan={7} data-testid="parking-empty">{parkingSearch.trim() ? "No hay resultados para ese código." : "No hay parqueos registrados."}</td></tr>}
+                  </DataTable>
+                )}
               </section>
             </section>
           </>

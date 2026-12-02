@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace ParkRD.Application.Dtos
 {
     public class ParkingDto
@@ -11,6 +13,10 @@ namespace ParkRD.Application.Dtos
         public decimal HourlyRate { get; set; }
 
         public decimal DailyRate { get; set; }
+
+        public string HourlyRateText => HourlyRate.ToString("0.00", CultureInfo.InvariantCulture);
+
+        public string DailyRateText => DailyRate.ToString("0.00", CultureInfo.InvariantCulture);
 
         public bool IsActive { get; set; }
     }

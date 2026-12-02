@@ -156,6 +156,15 @@ namespace ParkRD.Application.Services
                 };
             }
 
+            if (!parking.IsActive)
+            {
+                return new ServiceResult<int>
+                {
+                    Success = false,
+                    Message = "El parqueo seleccionado está inactivo."
+                };
+            }
+
             var reservationExists = _reservationRepository.GetAll().Any(reservation =>
                 reservation.ParkingId == request.ParkingId &&
                 reservation.ReservationDate.Date == request.ReservationDate.Date &&

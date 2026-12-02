@@ -8,11 +8,14 @@ namespace ParkRD.Application.Services
 {
     public class ParkingService : IParkingService
     {
+        private const decimal MaxRate = 9999999999999999.99m;
         private readonly IParkingRepository _parkingRepository;
+        private readonly IReservationRepository _reservationRepository;
 
-        public ParkingService(IParkingRepository parkingRepository)
+        public ParkingService(IParkingRepository parkingRepository, IReservationRepository reservationRepository)
         {
             _parkingRepository = parkingRepository;
+            _reservationRepository = reservationRepository;
         }
 
         public ServiceResult<IEnumerable<ParkingDto>> GetAll()
@@ -64,7 +67,7 @@ namespace ParkRD.Application.Services
                 return new ServiceResult<ParkingDto>
                 {
                     Success = false,
-                    Message = "The selected parking space was not found."
+                    Message = "No se encontró el parqueo seleccionado."
                 };
             }
 
@@ -87,27 +90,29 @@ namespace ParkRD.Application.Services
 
         public ServiceResult<int> Create(CreateParkingDto request)
         {
-            var validation = ValidateCreate(request);
+            var validation = Validate(request.Code, request.HourlyRate, request.DailyRate);
 
             if (!validation.Success)
             {
-                return validation;
+                return new ServiceResult<int> { Success = false, Message = validation.Message };
             }
 
-            var codeExists = _parkingRepository.GetAll().Any(parking => parking.Code == request.Code);
+            var code = request.Code.Trim();
+            using var transaction = _parkingRepository.BeginWrite();
+            var codeExists = _parkingRepository.CodeExists(code);
 
             if (codeExists)
             {
                 return new ServiceResult<int>
                 {
                     Success = false,
-                    Message = "This parking code is already registered."
+                    Message = "El código de parqueo ya está registrado."
                 };
             }
 
             var parking = new Parkings
             {
-                Code = request.Code,
+                Code = code,
                 Status = "Available",
                 HourlyRate = request.HourlyRate,
                 DailyRate = request.DailyRate,
@@ -116,6 +121,7 @@ namespace ParkRD.Application.Services
 
             _parkingRepository.Create(parking);
             _parkingRepository.SaveChanges();
+            transaction.Commit();
 
             return new ServiceResult<int>
             {
@@ -131,17 +137,23 @@ namespace ParkRD.Application.Services
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The selected parking space does not match the information sent."
+                    Message = "El parqueo seleccionado no coincide con los datos enviados."
                 };
             }
 
-            var validation = ValidateUpdate(request);
+            var validation = Validate(request.Code, request.HourlyRate, request.DailyRate);
 
             if (!validation.Success)
             {
                 return validation;
             }
 
+            if (request.Status != null && string.IsNullOrWhiteSpace(request.Status))
+            {
+                return new ServiceResult<bool> { Success = false, Message = "El estado del parqueo es obligatorio." };
+            }
+
+            using var transaction = _parkingRepository.BeginWrite();
             var existing = _parkingRepository.GetById(id);
 
             if (existing == null)
@@ -149,29 +161,30 @@ namespace ParkRD.Application.Services
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The selected parking space was not found."
+                    Message = "No se encontró el parqueo seleccionado."
                 };
             }
 
-            var codeExists = _parkingRepository.GetAll().Any(parking => parking.Id != id && parking.Code == request.Code);
+            var code = request.Code.Trim();
+            var codeExists = _parkingRepository.CodeExists(code, id);
 
             if (codeExists)
             {
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "This parking code is already registered."
+                    Message = "El código de parqueo ya está registrado."
                 };
             }
 
-            existing.Code = request.Code;
-            existing.Status = request.Status;
+            existing.Code = code;
+            existing.Status = request.Status ?? existing.Status;
             existing.HourlyRate = request.HourlyRate;
             existing.DailyRate = request.DailyRate;
             existing.IsActive = request.IsActive;
 
-            _parkingRepository.Update(existing);
             _parkingRepository.SaveChanges();
+            transaction.Commit();
 
             return new ServiceResult<bool>
             {
@@ -189,12 +202,18 @@ namespace ParkRD.Application.Services
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The selected parking space was not found."
+                    Message = "No se encontró el parqueo seleccionado."
                 };
             }
 
-            _parkingRepository.Delete(existing);
-            _parkingRepository.SaveChanges();
+            if (_reservationRepository.HasByParking(id) || !_parkingRepository.TryDelete(existing))
+            {
+                return new ServiceResult<bool>
+                {
+                    Success = false,
+                    Message = "No se puede eliminar un parqueo con reservas asociadas."
+                };
+            }
 
             return new ServiceResult<bool>
             {
@@ -203,76 +222,32 @@ namespace ParkRD.Application.Services
             };
         }
 
-        private ServiceResult<int> ValidateCreate(CreateParkingDto request)
+        private ServiceResult<bool> Validate(string code, decimal hourlyRate, decimal dailyRate)
         {
-            if (string.IsNullOrWhiteSpace(request.Code))
-            {
-                return new ServiceResult<int>
-                {
-                    Success = false,
-                    Message = "The parking code is required."
-                };
-            }
-
-            if (request.HourlyRate <= 0)
-            {
-                return new ServiceResult<int>
-                {
-                    Success = false,
-                    Message = "The hourly rate must be greater than zero."
-                };
-            }
-
-            if (request.DailyRate <= 0)
-            {
-                return new ServiceResult<int>
-                {
-                    Success = false,
-                    Message = "The daily rate must be greater than zero."
-                };
-            }
-
-            return new ServiceResult<int>
-            {
-                Success = true
-            };
-        }
-
-        private ServiceResult<bool> ValidateUpdate(UpdateParkingDto request)
-        {
-            if (string.IsNullOrWhiteSpace(request.Code))
+            if (string.IsNullOrWhiteSpace(code))
             {
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The parking code is required."
+                    Message = "El código de parqueo es obligatorio."
                 };
             }
 
-            if (string.IsNullOrWhiteSpace(request.Status))
+            if (hourlyRate <= 0 || hourlyRate > MaxRate || hourlyRate != decimal.Round(hourlyRate, 2))
             {
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The parking status is required."
+                    Message = "La tarifa por hora debe ser mayor que cero, con hasta 16 enteros y 2 decimales."
                 };
             }
 
-            if (request.HourlyRate <= 0)
+            if (dailyRate <= 0 || dailyRate > MaxRate || dailyRate != decimal.Round(dailyRate, 2))
             {
                 return new ServiceResult<bool>
                 {
                     Success = false,
-                    Message = "The hourly rate must be greater than zero."
-                };
-            }
-
-            if (request.DailyRate <= 0)
-            {
-                return new ServiceResult<bool>
-                {
-                    Success = false,
-                    Message = "The daily rate must be greater than zero."
+                    Message = "La tarifa por día debe ser mayor que cero, con hasta 16 enteros y 2 decimales."
                 };
             }
 
