@@ -83,6 +83,31 @@ namespace ParkRD.Application.Services
             };
         }
 
+        public ServiceResult<IEnumerable<ReservationDto>> GetByUser(int userId)
+        {
+            var user = _userRepository.GetById(userId);
+
+            if (user == null)
+            {
+                return new ServiceResult<IEnumerable<ReservationDto>>
+                {
+                    Success = false,
+                    Message = "The selected user was not found."
+                };
+            }
+
+            var reservations = _reservationRepository.GetAll()
+                .Where(reservation => reservation.UserId == userId)
+                .Select(reservation => MapReservation(reservation))
+                .ToList();
+
+            return new ServiceResult<IEnumerable<ReservationDto>>
+            {
+                Success = true,
+                Data = reservations
+            };
+        }
+
         public ServiceResult<ReservationDto> GetById(int id)
         {
             var reservation = _reservationRepository.GetById(id);
