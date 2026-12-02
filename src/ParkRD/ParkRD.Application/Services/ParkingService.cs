@@ -58,6 +58,48 @@ namespace ParkRD.Application.Services
             };
         }
 
+        public ServiceResult<IEnumerable<ParkingDto>> GetAvailableByDate(DateTime date, TimeSpan startTime, TimeSpan endTime)
+        {
+            if (endTime <= startTime)
+            {
+                return new ServiceResult<IEnumerable<ParkingDto>>
+                {
+                    Success = false,
+                    Message = "The end time cannot be before the start time."
+                };
+            }
+
+            var reservedParkingIds = _reservationRepository.GetAll()
+                .Where(reservation =>
+                    reservation.ReservationDate.Date == date.Date &&
+                    reservation.Status != "Cancelled" &&
+                    reservation.StartTime < endTime &&
+                    reservation.EndTime > startTime)
+                .Select(reservation => reservation.ParkingId)
+                .ToList();
+
+            var parkings = _parkingRepository.GetAll()
+                .Where(parking =>
+                    parking.Status == "Available" &&
+                    parking.IsActive &&
+                    !reservedParkingIds.Contains(parking.Id))
+                .Select(parking => new ParkingDto
+                {
+                    Id = parking.Id,
+                    Code = parking.Code,
+                    Status = parking.Status,
+                    HourlyRate = parking.HourlyRate,
+                    DailyRate = parking.DailyRate,
+                    IsActive = parking.IsActive
+                }).ToList();
+
+            return new ServiceResult<IEnumerable<ParkingDto>>
+            {
+                Success = true,
+                Data = parkings
+            };
+        }
+
         public ServiceResult<ParkingDto> GetById(int id)
         {
             var parking = _parkingRepository.GetById(id);

@@ -38,6 +38,25 @@ namespace ParkRD.API.Controllers
             return Ok(result.Data);
         }
 
+        [HttpGet]
+        [Route("by-user/{userId}")]
+        public ActionResult<IEnumerable<ReservationDto>> GetByUser(int userId)
+        {
+            if (!User.CanAccessUser(userId))
+            {
+                return Forbid();
+            }
+
+            var result = _reservationService.GetByUser(userId);
+
+            if (!result.Success)
+            {
+                return NotFound(result.Message);
+            }
+
+            return Ok(result.Data);
+        }
+
         [HttpGet("{id}")]
         public ActionResult<ReservationDto> GetById(int id)
         {
