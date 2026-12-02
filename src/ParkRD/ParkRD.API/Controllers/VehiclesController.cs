@@ -1,4 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ParkRD.API.Authentication;
+using ParkRD.Domain.Entities;
 using ParkRD.Application.Contract;
 using ParkRD.Application.Dtos;
 
@@ -20,7 +23,7 @@ namespace ParkRD.API.Controllers
         {
             var result = _vehicleService.GetAll();
 
-            return Ok(result.Data);
+            return Ok(result.Data?.Where(vehicle => User.CanAccessUser(vehicle.UserId)));
         }
 
         [HttpGet("{id}")]
@@ -33,12 +36,17 @@ namespace ParkRD.API.Controllers
                 return NotFound(result.Message);
             }
 
-            return Ok(result.Data);
+            return User.CanAccessUser(result.Data!.UserId) ? Ok(result.Data) : NotFound();
         }
 
         [HttpPost]
         public ActionResult<int> Create(CreateVehicleDto request)
         {
+            if (!User.CanAccessUser(request.UserId))
+            {
+                return Forbid();
+            }
+
             var result = _vehicleService.Create(request);
 
             if (!result.Success)
@@ -49,6 +57,7 @@ namespace ParkRD.API.Controllers
             return Ok(new { Id = result.Data });
         }
 
+        [Authorize(Roles = UserRoles.Admin)]
         [HttpPut("{id}")]
         public IActionResult Update(int id, UpdateVehicleDto request)
         {
@@ -70,6 +79,15 @@ namespace ParkRD.API.Controllers
         [HttpDelete("{id}")]
         public IActionResult Delete(int id)
         {
+            if (!User.IsInRole(UserRoles.Admin))
+            {
+                var vehicle = _vehicleService.GetById(id);
+                if (!vehicle.Success || !User.CanAccessUser(vehicle.Data!.UserId))
+                {
+                    return NotFound();
+                }
+            }
+
             var result = _vehicleService.Delete(id);
 
             if (!result.Success)

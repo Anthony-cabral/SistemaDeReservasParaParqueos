@@ -1,4 +1,7 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using ParkRD.API.Authentication;
+using ParkRD.Domain.Entities;
 using ParkRD.Application.Contract;
 using ParkRD.Application.Dtos;
 
@@ -18,13 +21,16 @@ namespace ParkRD.API.Controllers
         [HttpGet]
         public ActionResult<IEnumerable<ReservationDto>> GetAll()
         {
-            var result = _reservationService.GetAll();
+            var result = User.IsInRole(UserRoles.Admin)
+                ? _reservationService.GetAll()
+                : _reservationService.GetByUser(User.GetUserId());
 
             return Ok(result.Data);
         }
 
         [HttpGet]
         [Route("active")]
+        [Authorize(Roles = UserRoles.Admin)]
         public ActionResult<IEnumerable<ReservationDto>> GetActive()
         {
             var result = _reservationService.GetActive();
@@ -42,12 +48,30 @@ namespace ParkRD.API.Controllers
                 return NotFound(result.Message);
             }
 
-            return Ok(result.Data);
+            return User.CanAccessUser(result.Data!.UserId) ? Ok(result.Data) : NotFound();
+        }
+
+        [HttpGet("availability")]
+        public IActionResult GetAvailability()
+        {
+            var result = _reservationService.GetActive();
+            return Ok(result.Data?.Select(reservation => new
+            {
+                reservation.ParkingId,
+                reservation.ReservationDate,
+                reservation.StartTime,
+                reservation.EndTime
+            }));
         }
 
         [HttpPost]
         public ActionResult<int> Create(CreateReservationDto request)
         {
+            if (!User.CanAccessUser(request.UserId))
+            {
+                return Forbid();
+            }
+
             var result = _reservationService.Create(request);
 
             if (!result.Success)
@@ -58,6 +82,7 @@ namespace ParkRD.API.Controllers
             return Ok(new { Id = result.Data });
         }
 
+        [Authorize(Roles = UserRoles.Admin)]
         [HttpPut("{id}")]
         public IActionResult Update(int id, UpdateReservationDto request)
         {
@@ -79,6 +104,15 @@ namespace ParkRD.API.Controllers
         [HttpPut("cancel/{id}")]
         public IActionResult Cancel(int id)
         {
+            if (!User.IsInRole(UserRoles.Admin))
+            {
+                var reservation = _reservationService.GetById(id);
+                if (!reservation.Success || !User.CanAccessUser(reservation.Data!.UserId))
+                {
+                    return NotFound();
+                }
+            }
+
             var result = _reservationService.Cancel(id);
 
             if (!result.Success)
@@ -94,6 +128,7 @@ namespace ParkRD.API.Controllers
             return Ok(new { Cancelled = result.Data });
         }
 
+        [Authorize(Roles = UserRoles.Admin)]
         [HttpDelete("{id}")]
         public IActionResult Delete(int id)
         {
