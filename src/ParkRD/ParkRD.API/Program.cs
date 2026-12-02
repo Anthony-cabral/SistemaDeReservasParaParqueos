@@ -102,6 +102,20 @@ if (app.Environment.IsDevelopment() || app.Environment.IsEnvironment("Testing"))
     AccountSetup.ConfigureTestAccounts(app.Services, app.Configuration);
 }
 
+if (app.Environment.IsEnvironment("Testing"))
+{
+    var databaseName = new SqlConnectionStringBuilder(connectionString).InitialCatalog;
+    app.Use(async (context, next) =>
+    {
+        if (context.Request.Path == "/api/auth/csrf")
+        {
+            context.Response.Headers["X-ParkRD-Test-Database"] = databaseName;
+        }
+
+        await next(context);
+    });
+}
+
 app.UseHttpsRedirection();
 
 app.UseRateLimiter();

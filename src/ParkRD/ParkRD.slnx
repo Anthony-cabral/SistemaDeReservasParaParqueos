@@ -3,4 +3,5 @@
   <Project Path="ParkRD.Application/ParkRD.Application.csproj" />
   <Project Path="ParkRD.Domain/ParkRD.Domain.csproj" />
   <Project Path="ParkRD.Infrastructure/ParkRD.Infrastructure.csproj" />
+  <Project Path="ParkRD.Selenium/ParkRD.Selenium.csproj" />
 </Solution>
